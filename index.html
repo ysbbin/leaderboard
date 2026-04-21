@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KDIS × SAS 자체 리더보드</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans KR', sans-serif; }
+</style>
+</head>
+<body class="bg-slate-50 min-h-screen">
+
+<!-- ======================== 설정 영역 (여기만 수정) ======================== -->
+<script>
+  const SUPABASE_URL = "https://cimichlsxmkdbyimklog.supabase.co";
+  const SUPABASE_ANON_KEY = "sb_publishable_UX6U8pJiu4g4SXx9jypnMw_ZeVJo8YT";
+</script>
+<!-- ========================================================================= -->
+
+<div class="max-w-6xl mx-auto px-4 py-8">
+
+  <header class="mb-8">
+    <div class="flex items-center justify-between">
+      <div>
+        <h1 class="text-3xl font-bold text-slate-900">KDIS × SAS 자체 리더보드</h1>
+        <p class="text-slate-600 mt-2">제2회 데이터 분석 경진대회 — 팀 내 모델 성능 비교</p>
+      </div>
+      <button id="adminBtn" class="text-xs text-slate-400 hover:text-slate-600">⚙️ 관리자</button>
+    </div>
+
+    <div id="answerStatusBanner" class="mt-4 p-3 rounded-lg text-sm"></div>
+
+    <div class="mt-4 p-4 bg-blue-50 border border-blue-200 rounded-lg text-sm">
+      <p class="font-semibold text-blue-900 mb-1">📋 OOF 파일 제출 규칙</p>
+      <ul class="text-blue-800 space-y-1 ml-4 list-disc">
+        <li>컬럼: <code class="bg-blue-100 px-1 rounded">customer_id, oof_churn, oof_ltv</code></li>
+        <li>행 수: 60,000명 (Train 전체)</li>
+        <li>Fold: StratifiedKFold(n_splits=5, shuffle=True, random_state=42), stratify=target_churn</li>
+      </ul>
+    </div>
+  </header>
+
+  <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 mb-8">
+    <h2 class="text-xl font-semibold mb-4">새 제출 업로드 & 채점</h2>
+
+    <div class="mb-4">
+      <label class="block text-sm font-medium text-slate-700 mb-2">
+        OOF 예측 파일
+        <span class="text-xs text-slate-500 ml-2">컬럼: customer_id, oof_churn, oof_ltv</span>
+      </label>
+      <input type="file" id="predFile" accept=".csv"
+             class="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer">
+      <p id="predStatus" class="text-xs mt-1 text-slate-500"></p>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">작성자</label>
+        <input type="text" id="authorInput" placeholder="예: Soobin"
+               class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">주차</label>
+        <select id="weekInput" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500">
+          <option value="4">4주차</option>
+          <option value="5">5주차</option>
+          <option value="1">1주차</option>
+          <option value="2">2주차</option>
+          <option value="3">3주차</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-sm font-medium text-slate-700 mb-1">모델 설명</label>
+        <input type="text" id="descInput" placeholder="예: LGBM + XGB stacking"
+               class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+      </div>
+    </div>
+
+    <button id="scoreBtn" disabled
+            class="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold py-3 rounded-lg transition">
+      채점하고 리더보드에 올리기
+    </button>
+
+    <div id="resultBox" class="mt-4 hidden"></div>
+  </section>
+
+  <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-xl font-semibold">📊 리더보드</h2>
+      <div class="flex gap-2">
+        <select id="weekFilter" class="px-3 py-2 border border-slate-300 rounded-lg text-sm">
+          <option value="all">전체 주차</option>
+          <option value="1">1주차</option>
+          <option value="2">2주차</option>
+          <option value="3">3주차</option>
+          <option value="4">4주차</option>
+          <option value="5">5주차</option>
+        </select>
+        <button id="refreshBtn" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm">🔄 새로고침</button>
+      </div>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm">
+        <thead class="bg-slate-50 border-b border-slate-200">
+          <tr class="text-left text-slate-600">
+            <th class="px-3 py-2 font-semibold">#</th>
+            <th class="px-3 py-2 font-semibold">주차</th>
+            <th class="px-3 py-2 font-semibold">작성자</th>
+            <th class="px-3 py-2 font-semibold">모델 설명</th>
+            <th class="px-3 py-2 font-semibold text-right">AUC (Churn)</th>
+            <th class="px-3 py-2 font-semibold text-right">RMSE (LTV)</th>
+            <th class="px-3 py-2 font-semibold text-right">통합 Score</th>
+            <th class="px-3 py-2 font-semibold">제출 시각</th>
+          </tr>
+        </thead>
+        <tbody id="leaderboardBody">
+          <tr><td colspan="8" class="text-center py-8 text-slate-400">로딩 중...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="mt-8 text-center text-xs text-slate-400">
+    Score = 0.5 × AUC(Churn) + 0.5 × 1/(1+log₁₀(RMSE(LTV)))
+  </footer>
+</div>
+
+<div id="adminModal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-xl shadow-xl max-w-lg w-full p-6">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="text-lg font-semibold">⚙️ 관리자 — 정답 파일 업로드</h3>
+      <button id="closeAdminBtn" class="text-slate-400 hover:text-slate-600 text-2xl">×</button>
+    </div>
+    <p class="text-sm text-slate-600 mb-4">
+      <code class="bg-slate-100 px-1 rounded">train_targets.csv</code>를 Supabase에 저장합니다.
+      한 번만 실행하면 되고, 기존 데이터는 전부 덮어쓰여집니다.
+    </p>
+    <div class="mb-4">
+      <label class="block text-sm font-medium text-slate-700 mb-2">정답 파일</label>
+      <input type="file" id="adminAnswerFile" accept=".csv"
+             class="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer">
+    </div>
+    <button id="uploadAnswerBtn" disabled
+            class="w-full bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold py-2 rounded-lg transition">
+      정답 업로드 (기존 데이터 덮어쓰기)
+    </button>
+    <div id="adminStatus" class="mt-3 text-sm"></div>
+  </div>
+</div>
+
+<script>
+// 'supabase' 대신 'sb' 사용 (CDN의 window.supabase와 충돌 방지)
+let answerMap = null;
+let predData = null;
+let sb = null;
+
+if (SUPABASE_URL !== "YOUR_SUPABASE_URL_HERE") {
+  sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+}
+
+function parseCSV(file) {
+  return new Promise((resolve, reject) => {
+    Papa.parse(file, {
+      header: true, skipEmptyLines: true, dynamicTyping: true,
+      complete: (r) => resolve(r.data), error: reject
+    });
+  });
+}
+
+function computeAUC(yTrue, yScore) {
+  const n = yTrue.length;
+  const indexed = yScore.map((s, i) => ({ score: s, label: yTrue[i] }));
+  indexed.sort((a, b) => a.score - b.score);
+  let i = 0; const ranks = new Array(n);
+  while (i < n) {
+    let j = i;
+    while (j < n - 1 && indexed[j + 1].score === indexed[i].score) j++;
+    const avgRank = (i + j) / 2 + 1;
+    for (let k = i; k <= j; k++) ranks[k] = avgRank;
+    i = j + 1;
+  }
+  let sumRanksPos = 0, nPos = 0;
+  for (let k = 0; k < n; k++) {
+    if (indexed[k].label === 1) { sumRanksPos += ranks[k]; nPos++; }
+  }
+  const nNeg = n - nPos;
+  if (nPos === 0 || nNeg === 0) return NaN;
+  return (sumRanksPos - nPos * (nPos + 1) / 2) / (nPos * nNeg);
+}
+
+function computeRMSE(yTrue, yPred) {
+  let sumSq = 0; const n = yTrue.length;
+  for (let i = 0; i < n; i++) {
+    const d = yTrue[i] - yPred[i];
+    sumSq += d * d;
+  }
+  return Math.sqrt(sumSq / n);
+}
+
+function computeScore(auc, rmse) {
+  // 대회 공식: Score = 0.5 × AUC + 0.5 × 1/(1+log10(RMSE))
+  // log는 상용로그(log10) — 실제 리더보드 점수로 검증됨
+  const logTerm = Math.log10(Math.max(rmse, 1e-9));
+  const denom = 1 + logTerm;
+  const ltvScore = denom > 0 ? 1 / denom : 1;
+  return 0.5 * auc + 0.5 * ltvScore;
+}
+
+async function loadAnswers() {
+  const banner = document.getElementById('answerStatusBanner');
+  if (!sb) {
+    banner.className = 'mt-4 p-3 rounded-lg text-sm bg-amber-50 border border-amber-200 text-amber-800';
+    banner.innerHTML = '⚠️ Supabase가 설정되지 않았습니다. HTML 파일 상단의 URL/KEY를 확인하세요.';
+    return;
+  }
+  banner.className = 'mt-4 p-3 rounded-lg text-sm bg-slate-100 text-slate-600';
+  banner.innerHTML = '⏳ 정답 데이터 로딩 중...';
+
+  const allRows = [];
+  const pageSize = 1000;
+  let from = 0;
+  while (true) {
+    const { data, error } = await sb
+      .from('answers')
+      .select('customer_id, target_churn, target_ltv')
+      .range(from, from + pageSize - 1);
+    if (error) {
+      banner.className = 'mt-4 p-3 rounded-lg text-sm bg-red-50 border border-red-200 text-red-800';
+      banner.innerHTML = `❌ 정답 로드 실패: ${error.message}<br><span class="text-xs">관리자 페이지에서 정답을 먼저 업로드하세요.</span>`;
+      return;
+    }
+    if (!data || data.length === 0) break;
+    allRows.push(...data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  if (allRows.length === 0) {
+    banner.className = 'mt-4 p-3 rounded-lg text-sm bg-amber-50 border border-amber-200 text-amber-800';
+    banner.innerHTML = '⚠️ 정답 데이터가 없습니다. 우측 상단 "관리자" 버튼에서 정답 파일을 먼저 업로드하세요.';
+    return;
+  }
+
+  answerMap = {};
+  for (const r of allRows) {
+    answerMap[r.customer_id] = { churn: r.target_churn, ltv: r.target_ltv };
+  }
+  banner.className = 'mt-4 p-3 rounded-lg text-sm bg-green-50 border border-green-200 text-green-800';
+  banner.innerHTML = `✅ 정답 데이터 로드 완료 — ${allRows.length.toLocaleString()}명`;
+  checkReady();
+}
+
+document.getElementById('predFile').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const status = document.getElementById('predStatus');
+  status.textContent = '파싱 중...';
+  try {
+    const rows = await parseCSV(file);
+    predData = {};
+    for (const row of rows) {
+      if (row.customer_id == null || row.customer_id === '') continue;
+      predData[row.customer_id] = {
+        churn: parseFloat(row.oof_churn),
+        ltv: parseFloat(row.oof_ltv)
+      };
+    }
+    const n = Object.keys(predData).length;
+    status.textContent = `✅ ${n.toLocaleString()}명 로드 완료 (파일: ${file.name})`;
+    status.className = 'text-xs mt-1 text-green-600';
+    window._predFilename = file.name;
+    checkReady();
+  } catch (err) {
+    status.textContent = `❌ 오류: ${err.message}`;
+    status.className = 'text-xs mt-1 text-red-600';
+  }
+});
+
+function checkReady() {
+  document.getElementById('scoreBtn').disabled = !(answerMap && predData);
+}
+
+document.getElementById('scoreBtn').addEventListener('click', async () => {
+  const author = document.getElementById('authorInput').value.trim();
+  const week = parseInt(document.getElementById('weekInput').value);
+  const desc = document.getElementById('descInput').value.trim();
+  const resultBox = document.getElementById('resultBox');
+
+  if (!author) { alert('작성자 이름을 입력해주세요.'); return; }
+
+  const commonIds = Object.keys(answerMap).filter(id => id in predData);
+  const missing = Object.keys(answerMap).length - commonIds.length;
+
+  if (commonIds.length === 0) {
+    resultBox.className = 'mt-4 p-4 bg-red-50 border border-red-200 rounded-lg';
+    resultBox.innerHTML = '<p class="text-red-700 font-semibold">❌ 두 파일에 공통 customer_id가 없습니다.</p>';
+    resultBox.classList.remove('hidden');
+    return;
+  }
+
+  const yTrueChurn = commonIds.map(id => answerMap[id].churn);
+  const yPredChurn = commonIds.map(id => predData[id].churn);
+  const yTrueLtv = commonIds.map(id => answerMap[id].ltv);
+  const yPredLtv = commonIds.map(id => predData[id].ltv);
+
+  const auc = computeAUC(yTrueChurn, yPredChurn);
+  const rmse = computeRMSE(yTrueLtv, yPredLtv);
+  const score = computeScore(auc, rmse);
+
+  resultBox.className = 'mt-4 p-4 bg-green-50 border border-green-200 rounded-lg';
+  resultBox.innerHTML = `
+    <p class="font-semibold text-green-900 mb-2">🎉 채점 완료</p>
+    <div class="grid grid-cols-3 gap-4 text-sm">
+      <div><span class="text-green-700">AUC:</span> <span class="font-mono font-bold">${auc.toFixed(5)}</span></div>
+      <div><span class="text-green-700">RMSE:</span> <span class="font-mono font-bold">${rmse.toFixed(2)}</span></div>
+      <div><span class="text-green-700">Score:</span> <span class="font-mono font-bold text-lg">${score.toFixed(5)}</span></div>
+    </div>
+    ${missing > 0 ? `<p class="text-xs text-amber-700 mt-2">⚠️ 정답에는 있지만 예측에 없는 고객 ${missing}명 제외됨</p>` : ''}
+    <p class="text-xs text-green-700 mt-2">매칭된 고객: ${commonIds.length.toLocaleString()}명</p>
+  `;
+  resultBox.classList.remove('hidden');
+
+  const { error } = await sb.from('submissions').insert({
+    week, author, model_desc: desc || null,
+    auc, rmse, score, filename: window._predFilename || null
+  });
+
+  if (error) {
+    resultBox.innerHTML += `<p class="text-xs text-red-700 mt-2">❌ 저장 실패: ${error.message}</p>`;
+  } else {
+    resultBox.innerHTML += '<p class="text-xs text-green-700 mt-2">✅ 리더보드에 저장되었습니다.</p>';
+    loadLeaderboard();
+  }
+});
+
+async function loadLeaderboard() {
+  const tbody = document.getElementById('leaderboardBody');
+  const weekFilter = document.getElementById('weekFilter').value;
+  if (!sb) {
+    tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-amber-600">⚠️ Supabase 미설정</td></tr>';
+    return;
+  }
+  tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400">로딩 중...</td></tr>';
+  let q = sb.from('submissions').select('*').order('score', { ascending: false });
+  if (weekFilter !== 'all') q = q.eq('week', parseInt(weekFilter));
+  const { data, error } = await q;
+  if (error) {
+    tbody.innerHTML = `<tr><td colspan="8" class="text-center py-8 text-red-600">❌ ${error.message}</td></tr>`;
+    return;
+  }
+  if (!data || data.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-slate-400">아직 제출된 결과가 없습니다.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = data.map((row, i) => {
+    const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i + 1);
+    const dt = new Date(row.created_at);
+    const dtStr = `${dt.getMonth()+1}/${dt.getDate()} ${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}`;
+    return `
+      <tr class="border-b border-slate-100 hover:bg-slate-50">
+        <td class="px-3 py-2 font-semibold">${medal}</td>
+        <td class="px-3 py-2">${row.week}주차</td>
+        <td class="px-3 py-2 font-medium">${row.author}</td>
+        <td class="px-3 py-2 text-slate-600">${row.model_desc || '-'}</td>
+        <td class="px-3 py-2 text-right font-mono">${row.auc.toFixed(5)}</td>
+        <td class="px-3 py-2 text-right font-mono">${row.rmse.toFixed(2)}</td>
+        <td class="px-3 py-2 text-right font-mono font-bold">${row.score.toFixed(5)}</td>
+        <td class="px-3 py-2 text-xs text-slate-500">${dtStr}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+document.getElementById('weekFilter').addEventListener('change', loadLeaderboard);
+document.getElementById('refreshBtn').addEventListener('click', loadLeaderboard);
+
+const adminModal = document.getElementById('adminModal');
+document.getElementById('adminBtn').addEventListener('click', () => adminModal.classList.remove('hidden'));
+document.getElementById('closeAdminBtn').addEventListener('click', () => adminModal.classList.add('hidden'));
+
+let adminAnswerFile = null;
+document.getElementById('adminAnswerFile').addEventListener('change', (e) => {
+  adminAnswerFile = e.target.files[0];
+  document.getElementById('uploadAnswerBtn').disabled = !adminAnswerFile;
+});
+
+document.getElementById('uploadAnswerBtn').addEventListener('click', async () => {
+  if (!adminAnswerFile || !sb) return;
+  const statusDiv = document.getElementById('adminStatus');
+  const btn = document.getElementById('uploadAnswerBtn');
+  btn.disabled = true;
+
+  try {
+    statusDiv.innerHTML = '<span class="text-slate-600">📄 CSV 파싱 중...</span>';
+    const rows = await parseCSV(adminAnswerFile);
+    statusDiv.innerHTML = `<span class="text-slate-600">📄 ${rows.length.toLocaleString()}행 파싱 완료. 기존 데이터 삭제 중...</span>`;
+
+    const { error: delErr } = await sb.from('answers').delete().gte('target_ltv', -999999999);
+    if (delErr) throw new Error(`삭제 실패: ${delErr.message}`);
+
+    const batchSize = 500;
+    let inserted = 0;
+    for (let i = 0; i < rows.length; i += batchSize) {
+      const batch = rows.slice(i, i + batchSize)
+        .filter(r => r.customer_id != null && r.customer_id !== '')
+        .map(r => ({
+          customer_id: String(r.customer_id),
+          target_churn: parseInt(r.target_churn),
+          target_ltv: parseFloat(r.target_ltv)
+        }));
+      const { error: insErr } = await sb.from('answers').insert(batch);
+      if (insErr) throw new Error(`삽입 실패 (${i}번째 배치): ${insErr.message}`);
+      inserted += batch.length;
+      statusDiv.innerHTML = `<span class="text-slate-600">⬆️ 업로드 중... ${inserted.toLocaleString()} / ${rows.length.toLocaleString()}</span>`;
+    }
+
+    statusDiv.innerHTML = `<span class="text-green-700 font-semibold">✅ 업로드 완료! ${inserted.toLocaleString()}행</span>`;
+    setTimeout(() => {
+      adminModal.classList.add('hidden');
+      loadAnswers();
+    }, 1500);
+  } catch (err) {
+    statusDiv.innerHTML = `<span class="text-red-700">❌ ${err.message}</span>`;
+    btn.disabled = false;
+  }
+});
+
+loadAnswers();
+loadLeaderboard();
+</script>
+
+</body>
+</html>
